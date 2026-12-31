@@ -25,7 +25,7 @@ jobs:
           docker run --rm -v "$PWD:/src" -v "$RUNNER_TEMP/lzss:/usr/local/bin/lzss:ro" -w /src/external/nds-bootstrap \
             devkitpro/devkitarm:20241104 bash -c 'git config --global safe.directory "*" && make package-nightly'
       - name: Module
-        run: docker run --rm -v "$PWD:/src" -w /src devkitpro/devkitarm:20241104 make -C dscheevos/module
+        run: docker run --rm -v "$PWD:/src" -w /src devkitpro/devkitarm:20241104 make -C dscheevos/module HOTCHECK=0
       - name: Loader (nds-bootloader)
         run: docker run --rm -v "$PWD:/src" -w /src devkitpro/devkitarm:20260610 make -C dscheevos/launcher/loader
       - name: Launcher
