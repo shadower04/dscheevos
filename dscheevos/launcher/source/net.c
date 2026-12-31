@@ -233,9 +233,10 @@ static size_t dechunk(char* body, size_t len)
     char* line_end = strstr(in, "\r\n");
     if (!line_end || next == in) break;
     in = line_end + 2;
-    if (size == 0 || in + size > end) break;
+    if (in > end || size == 0 || size > (unsigned long)(end - in)) break;
     memmove(out, in, size);
     out += size;
+    if (2 > (unsigned long)(end - in) - size) break;
     in += size + 2;
   }
   *out = '\0';
@@ -272,13 +273,30 @@ void http_request(const char* url, const char* post, const char* content_type, h
   header_len = snprintf(request, sizeof(request),
     "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\nAccept: */*\r\nAccept-Encoding: gzip\r\nConnection: close\r\n",
     post ? "POST" : "GET", path, host, g_user_agent);
-  if (post)
-    header_len += snprintf(request + header_len, sizeof(request) - (size_t)header_len,
+  if (header_len < 0 || header_len >= (int)sizeof(request)) {
+    g_error = "Couldn't send the request";
+    goto done;
+  }
+  if (post) {
+    int n = snprintf(request + header_len, sizeof(request) - (size_t)header_len,
       "Content-Type: %s\r\nContent-Length: %u\r\n", content_type ? content_type : "application/x-www-form-urlencoded",
       (unsigned)strlen(post));
-  header_len += snprintf(request + header_len, sizeof(request) - (size_t)header_len, "\r\n");
+    if (n < 0 || header_len + n >= (int)sizeof(request)) {
+      g_error = "Couldn't send the request";
+      goto done;
+    }
+    header_len += n;
+  }
+  {
+    int n = snprintf(request + header_len, sizeof(request) - (size_t)header_len, "\r\n");
+    if (n < 0 || header_len + n >= (int)sizeof(request)) {
+      g_error = "Couldn't send the request";
+      goto done;
+    }
+    header_len += n;
+  }
 
-  if (header_len >= (int)sizeof(request) || conn_send(&c, request, (size_t)header_len) != 0
+  if (conn_send(&c, request, (size_t)header_len) != 0
       || (post && conn_send(&c, post, strlen(post)) != 0)) {
     g_error = "Couldn't send the request";
     goto done;

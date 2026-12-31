@@ -18,7 +18,7 @@ BUILD    ?= build
 
 ARCH     := -march=armv5te -mtune=arm946e-s -mthumb -mthumb-interwork
 CFLAGS   := $(ARCH) -Os -ffunction-sections -fdata-sections -fno-strict-aliasing -Wall \
-            -DRC_NO_THREADS -DNDEBUG -Iinclude -I$(CORE)/include -I$(RCHEEVOS)/include -I$(RCHEEVOS)/src \
+            -DRC_NO_THREADS -DNDEBUG -Iinclude -I$(CORE)/include -I../display/include -I$(RCHEEVOS)/include -I$(RCHEEVOS)/src \
             -Isrc/net -I$(LWIP)/src/include -I$(TLSCONF) -I$(MBEDTLS)/include '-DMBEDTLS_CONFIG_FILE="dsc_mbedtls_config.h"' -DDSC_TLS_DER_ONLY
 VERSION  := $(shell cat ../../VERSION)
 CFLAGS   += '-DDSC_VERSION="$(VERSION)"'
@@ -66,7 +66,9 @@ LWIP_SRC := $(addprefix $(LWIP)/src/, core/init.c core/def.c core/dns.c core/ine
   core/ipv4/ip4_addr.c core/ipv4/ip4_frag.c netif/ethernet.c)
 TLS_SRC := $(wildcard $(MBEDTLS)/library/*.c)
 NET_SRC := $(wildcard src/net/*.c) $(TLSCONF)/cacerts.c
-SRC := src/module.c src/syscalls.c src/heap.c src/fast_strtoul.c $(CORE)/src/dscheevos.c
+SRC := src/module.c src/syscalls.c src/heap.c src/fast_strtoul.c src/notify.c \
+       ../display/src/dsd_sched.c ../display/src/dsd_render.c ../display/src/dsd_badge.c ../display/src/dsd_font_builtin.c \
+       $(CORE)/src/dscheevos.c
 OBJ := $(patsubst %.c,$(BUILD)/%.o,$(notdir $(SRC))) $(patsubst $(RCHEEVOS)/src/%.c,$(BUILD)/rc/%.o,$(RC_SRC)) $(BUILD)/start.o \
   $(patsubst $(LWIP)/src/%.c,$(BUILD)/lwip/%.o,$(LWIP_SRC)) $(patsubst $(MBEDTLS)/library/%.c,$(BUILD)/tls/%.o,$(TLS_SRC)) \
   $(patsubst %.c,$(BUILD)/net/%.o,$(notdir $(NET_SRC)))
@@ -90,6 +92,9 @@ RC_ARM   := client/% runtime/%
 RC_HOT_FLAGS ?= -marm -O2
 # per file, e.g. RC_FLAGS_runtime_rc_condset := -O2 (after RC_HOT_FLAGS, so it wins)
 $(BUILD)/dscheevos.o: $(CORE)/src/dscheevos.c $(CORE)/include/dscheevos.h include/dscheevos_module.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -c $< -o $@
+$(BUILD)/dsd_%.o: ../display/src/dsd_%.c ../display/include/dsd.h ../display/include/dsd_badge.h ../display/include/dsd_font_builtin.h include/dscheevos_module.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 $(BUILD)/rc/%.o: $(RCHEEVOS)/src/%.c

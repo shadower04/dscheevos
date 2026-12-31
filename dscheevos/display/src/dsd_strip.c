@@ -23,7 +23,7 @@ void dsd_strip_wait_entry(dsd_strip_t* s) {
   const uint32_t first = DSD_STRIP_LAST + 1 - s->rows;
   const uint32_t vc = s->hw->vcount();
   /* The counter must fire at the end of line first-1, so arm before that line. */
-  if (vc + 2 > first) {
+  if (vc >= 192 || vc + 2 > first) {
     s->stats.skip_too_late_to_arm++;
     return;
   }
@@ -45,7 +45,7 @@ void dsd_strip_counter_irq(dsd_strip_t* s, int in_wait) {
      * that line is drawing, a switch would tear it. */
     if (vc + 1 != s->first) { s->stats.skip_late++; return; }
     if (hw->game_irqs_pending()) { s->stats.skip_pending++; return; }
-    if (hw->blocked()) { s->stats.skip_blocked++; return; }
+    if (hw->blocked() || hw->mode_read() != 1) { s->stats.skip_blocked++; return; }
     const uint32_t rows = s->rows;
     hw->fifo_start(s->pixels, rows + DSD_STRIP_K);   /* + margin rows */
     hw->mode_write(3);

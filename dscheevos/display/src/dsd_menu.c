@@ -30,7 +30,8 @@ static void emit_text(page_t* p, const dsd_font_t* f, const char* utf8, int inde
 static void emit_pair(page_t* p, const dsd_font_t* f, const char* left, const char* right, int pal, int rpal) {
   const int row = p->line - p->first;
   uint8_t r[24];
-  const int nr = dsd_text_to_glyphs(f, right, r, 12);
+  const int rmax = p->g->cols < 12 ? p->g->cols : 12;
+  const int nr = rmax > 0 ? dsd_text_to_glyphs(f, right, r, rmax) : 0;
   uint8_t l[64];
   int room = p->g->cols - 1 - (nr ? nr + 1 : 0);
   if (room > 64) room = 64;

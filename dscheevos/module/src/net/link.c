@@ -319,8 +319,13 @@ static void wait_then_join(void)
 static void join(void)
 {
   uint8_t c[55];
-  uint32_t mhz = g_config.ap_channel == 14 ? 2484 : 2407 + 5u * g_config.ap_channel;
+  uint32_t mhz;
   int wpa2 = g_config.ap_security == DSCM_AP_WPA2;
+  if (g_config.ap_channel < 1 || g_config.ap_channel > 14) {
+    g_join = J_GIVEN_UP;
+    return;
+  }
+  mhz = g_config.ap_channel == 14 ? 2484 : 2407 + 5u * g_config.ap_channel;
   memset(c, 0, sizeof(c));
   c[0] = 1;                                 /* infrastructure */
   c[1] = 1;                                 /* open system 802.11 auth */
@@ -474,6 +479,12 @@ static void handle_frame(const uint8_t* d, uint32_t avail)
 static void pump_rx(void)
 {
   uint32_t head = arm7_rx_head();
+  /* Guard against RX ring overrun (e.g. after a long load or pause) so we
+   * never read partially overwritten slots or spin through stale indices. */
+  if (head - g_ring.rx_tail > SHIM_RX_SLOTS) {
+    g_ring.rx_tail = head - SHIM_RX_SLOTS;
+    publish_arm9_line();
+  }
   while (g_ring.rx_tail != head) {
     shim_slot_rx_t* slot = &g_ring.rx[g_ring.rx_tail % SHIM_RX_SLOTS];
     uint32_t n;

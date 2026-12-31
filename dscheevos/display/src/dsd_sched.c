@@ -64,8 +64,32 @@ static void remove_at(dsd_t* d, int i) {
   d->queue_count--;
 }
 
+static int item_allowed(const dsd_t* d, uint8_t kind) {
+  const uint32_t f = d->cfg.notice_flags;
+  if (!f) return 1;  /* 0 = all enabled (legacy default) */
+  if (kind == DSD_ITEM_MODE && d->cfg.force_mode_notice) return 1;
+  if (!(f & DSCM_NF_MASTER)) return 0;
+  switch (kind) {
+    case DSD_ITEM_MODE:         return (f & DSCM_NF_MODE) != 0;
+    case DSD_ITEM_UNLOCK:       return (f & DSCM_NF_UNLOCK) != 0;
+    case DSD_ITEM_MASTERY:      return (f & DSCM_NF_MASTERY) != 0;
+    case DSD_ITEM_PROGRESS:     return (f & DSCM_NF_PROGRESS) != 0;
+    case DSD_ITEM_LB_STARTED:   return (f & DSCM_NF_LB_START) != 0;
+    case DSD_ITEM_LB_FAILED:
+    case DSD_ITEM_LB_SUBMITTED:
+    case DSD_ITEM_LB_RANK:      return (f & DSCM_NF_LB_RESULT) != 0;
+    case DSD_ITEM_OFFLINE:
+    case DSD_ITEM_ONLINE:       return (f & DSCM_NF_NETWORK) != 0;
+    case DSD_ITEM_CHALLENGE:    return (f & DSCM_NF_CHALLENGE) != 0;
+    case DSD_ITEM_TRACKER:      return (f & DSCM_NF_LB_TRACKER) != 0;
+    case DSD_ITEM_TRAY:         return (f & (DSCM_NF_CHALLENGE | DSCM_NF_LB_TRACKER)) != 0;
+    default:                    return 1;
+  }
+}
+
 static void enqueue(dsd_t* d, dsd_item_t it) {
   const uint8_t k = it.kind;
+  if (!item_allowed(d, k)) return;
 
   for (int i = d->queue_count - 1; i >= 0; i--) {
     dsd_item_t* q = &d->queue[i];
@@ -121,13 +145,17 @@ void dsd_ingest(dsd_t* d, const dscm_notices_t* n) {
 
   if (head != d->last_seq) {
     uint32_t seq = d->last_seq + 1;
+    uint32_t done_seq = d->last_seq;
+    int torn_hit = 0;
     if (head < d->last_seq) {
       seq = head > DSCM_NOTICE_RING ? head - DSCM_NOTICE_RING + 1 : 1;   /* module restarted (game reset) */
+      done_seq = seq - 1;
     } else if (head - d->last_seq > DSCM_NOTICE_RING) {
       d->stats.overwritten += head - d->last_seq - DSCM_NOTICE_RING;
       seq = head - DSCM_NOTICE_RING + 1;
+      done_seq = seq - 1;
     }
-    for (; seq <= head; seq++) {
+    for (; seq - 1 != head; seq++) {
       const dscm_notice_t* e = &n->ring[seq % DSCM_NOTICE_RING];
       const uint32_t before = e->seq;
       dsd_item_t it;
@@ -137,12 +165,17 @@ void dsd_ingest(dsd_t* d, const dscm_notices_t* n) {
       it.value = e->value;
       it.raised = e->frame;
       it.seq = seq;
-      if (before != seq || e->seq != seq) { d->stats.torn++; continue; }
+      if (before != seq || e->seq != seq) {
+        d->stats.torn++;
+        torn_hit = 1;
+        break;   /* retry this entry on the next call instead of losing it */
+      }
+      done_seq = seq;
       if (kind >= sizeof(from_notice) || !from_notice[kind]) continue;
       it.kind = from_notice[kind];
       enqueue(d, it);
     }
-    d->last_seq = head;
+    d->last_seq = torn_hit ? done_seq : head;
   }
 
   if (gen != d->last_gen) {
@@ -168,7 +201,9 @@ void dsd_ingest(dsd_t* d, const dscm_notices_t* n) {
      * value ticks every frame in a timed run) marks it for a redraw, at
      * most every DSD_TRAY_REDRAW frames. */
     int any = 0;
-    for (int i = 0; i < DSCM_INDICATOR_MAX; i++) any |= ch[i] || tr[i];
+    const int want_ch = item_allowed(d, DSD_ITEM_CHALLENGE);
+    const int want_tr = item_allowed(d, DSD_ITEM_TRACKER);
+    for (int i = 0; i < DSCM_INDICATOR_MAX; i++) any |= (want_ch && ch[i]) || (want_tr && tr[i]);
     if (any) {
       d->tray.kind = DSD_ITEM_TRAY;
       d->tray.phase = DSD_PHASE_HOLD;
@@ -198,6 +233,7 @@ int dsd_busy(const dsd_t* d) {
 
 void dsd_tick(dsd_t* d, uint32_t frame, const dsd_caps_t* caps) {
   uint32_t elapsed = frame - d->frame;
+  if (elapsed > 0x80000000u) elapsed = 0;  /* frame counter moved backward (reset) */
   d->frame = frame;
   if (d->tray_ok != caps->tray_ok) {
     d->tray_ok = caps->tray_ok;

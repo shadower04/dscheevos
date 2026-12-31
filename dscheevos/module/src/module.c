@@ -4,6 +4,7 @@
  */
 #include "dscheevos_module.h"
 #include "dscheevos.h"
+#include "notify.h"
 #include "net/net.h"
 #include "heap.h"
 #include "util/rc_version.h"
@@ -129,7 +130,8 @@ static void journal_sync_clean(const void* addr, uint32_t len)
 }
 extern uint32_t dscm_take(volatile uint32_t* p);
 extern uint32_t dscm_lock(volatile uint32_t* p);
-static uint32_t g_notices_seen;
+static uint32_t g_notices_head_seen;
+static uint32_t g_notices_ind_seen;
 static uint32_t g_cues_head;         /* last notice counted into the cues */
 static uint32_t g_cues;
 static void update_progress(void);
@@ -428,6 +430,7 @@ static uint32_t frame_count(void) { return g_frames; }
 
 extern void dscm_publish_net_ring(void* ring);
 extern void https_add_ca(const char* pem, uint32_t len);
+extern void https_resume_session(const char* saved, uint32_t len);
 
 static const char* request_kind(const char* post)
 {
@@ -526,7 +529,8 @@ static void on_event(const dsc_event_t* e)
       u->frame = g_frames;
       copy_title(u->title, e->title, sizeof(u->title));
       dscm_g_status.unlock_count++;
-      dscm_publish_notify(dscm_g_status.unlock_count);
+      if (notify_led_unlock_allowed())
+        dscm_publish_notify(dscm_g_status.unlock_count);
       H.progress_stale = 1;
       break;
     }
@@ -556,9 +560,11 @@ static void publish_list(dscm_list_t* list)
 /* Keep RAM current for readers past the cache, after notices change. */
 static void clean_notices(void)
 {
-  uint32_t seen = dscm_g_notices.head + dscm_g_notices.indicators_generation;
-  if (seen != g_notices_seen) {
-    g_notices_seen = seen;
+  uint32_t head = dscm_g_notices.head;
+  uint32_t ind = dscm_g_notices.indicators_generation;
+  if (head != g_notices_head_seen || ind != g_notices_ind_seen) {
+    g_notices_head_seen = head;
+    g_notices_ind_seen = ind;
     dscm_dc_clean(&dscm_g_notices, sizeof(dscm_g_notices));
   }
 }
@@ -586,6 +592,7 @@ static void update_cues(void)
   for (i = 0; i < DSCM_INDICATOR_MAX; i++)
     if (dscm_g_notices.challenges[i].id)
       cues |= DSCM_CUE_CHALLENGE;
+  cues = notify_filter_cues(cues);
   if (cues != g_cues) {
     g_cues = cues;
     dscm_publish_cues(cues);
@@ -640,6 +647,11 @@ int module_init(const dscm_boot_t* boot)
   }
 #endif
   g_replies = heap_load_begin(boot->file_size);   /* before the first malloc */
+  {
+    dscm_display_settings_t ds;
+    notify_load_settings(&g_boot, g_replies, &ds);
+    notify_init(&ds, g_boot.hardcore, &dscm_g_notices, &dscm_g_status);
+  }
   g_boot.host[sizeof(g_boot.host) - 1] = '\0';
   g_boot.username[sizeof(g_boot.username) - 1] = '\0';
   g_boot.token[sizeof(g_boot.token) - 1] = '\0';
@@ -748,6 +760,13 @@ int module_init(const dscm_boot_t* boot)
     /* still in the session: nothing writes the arena before the first frame */
     if (g_boot.ca_length && g_boot.ca_offset <= g_boot.file_size && g_boot.ca_length <= g_boot.file_size - g_boot.ca_offset)
       https_add_ca(g_replies + g_boot.ca_offset, g_boot.ca_length);
+    if ((g_boot.flags & DSCM_BOOT_TLS_SESSION) && g_boot.file_size >= sizeof(dscm_boot_t) + 4) {
+      /* the file's last blob, then its length */
+      uint32_t len;
+      memcpy(&len, g_replies + g_boot.file_size - 4, 4);
+      if (len && len < g_boot.file_size && DSCM_SESSION_PAD(len) <= g_boot.file_size - sizeof(dscm_boot_t) - 4)
+        https_resume_session(g_replies + g_boot.file_size - 4 - DSCM_SESSION_PAD(len), len);
+    }
     dscm_publish_net_ring((void*)DSCM_PHYS(ring));
     dscm_g_status.net_state = DSCM_NET_STATE_CONNECTING;
     H.net_started = 1;
@@ -883,6 +902,9 @@ static int idle_step_locked(void)
   if (new_frame || evaluated) {
     clean_notices();
     update_cues();
+    /* Advance the achievement toast scheduler and render at most 8 rows per
+     * idle pass so pop-ups never stall the game. */
+    notify_service(g_frames, 8);
   }
 
   /* Then the network: achievements come first. Every pass while something

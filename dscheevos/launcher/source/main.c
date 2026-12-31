@@ -178,6 +178,52 @@ static void check_donor(void)
   settings.hardcore = 0;
 }
 
+static void notifications_menu(void)
+{
+  dscm_display_settings_t* d = &settings.display;
+  for (;;) {
+    int k;
+    uint32_t sz = (d->placement & DSCM_PL_SIZE_MASK) >> DSCM_PL_SIZE_SHIFT;
+    uint32_t ls = (d->led_flags & DSCM_LF_STYLE_MASK) >> DSCM_LF_STYLE_SHIFT;
+    ui_clear_bottom();
+    ui_bottom("\n Notifications\n\n");
+    ui_bottom(" \x1b[32;1mA\x1b[39;0m  Pop-up notices: %s\n", (d->notice_flags & DSCM_NF_MASTER) ? "on" : "off");
+    ui_bottom(" \x1b[32;1mX\x1b[39;0m  Unlock pop-ups: %s\n", (d->notice_flags & DSCM_NF_UNLOCK) ? "on" : "off");
+    ui_bottom(" \x1b[32;1mY\x1b[39;0m  Progress pop-ups: %s\n", (d->notice_flags & DSCM_NF_PROGRESS) ? "on" : "off");
+    ui_bottom(" \x1b[32;1mL\x1b[39;0m  Size: %s\n",
+              sz == DSCM_PL_SIZE_COMPACT ? "compact (16px)" : sz == DSCM_PL_SIZE_FULL ? "full (32px)" : "auto");
+    ui_bottom(" \x1b[32;1mR\x1b[39;0m  Side: %s\n", (d->placement & DSCM_PL_SIDE_RIGHT) ? "right" : "left");
+    ui_bottom(" \x1b[32;1mUP\x1b[39;0m LED style: %s\n",
+              ls == DSCM_LED_STYLE_OFF ? "off" : ls == DSCM_LED_STYLE_DARK ? "dark" : "flash");
+    ui_bottom(" \x1b[32;1mDN\x1b[39;0m LED unlocks: %s\n", (d->led_flags & DSCM_LF_UNLOCK) ? "on" : "off");
+    ui_bottom(" \x1b[32;1mLT\x1b[39;0m Pre-boot placard: %s\n", settings.placard ? "on" : "off");
+    if (settings.hardcore && !settings.placard
+        && (!(d->notice_flags & DSCM_NF_MASTER) || !(d->notice_flags & DSCM_NF_MODE)))
+      ui_bottom("\n \x1b[33;1mHardcore keeps mode notice on.\x1b[39;0m\n");
+    ui_bottom("\n \x1b[31;1mB\x1b[39;0m  Back\n");
+    do {
+      swiWaitForVBlank();
+      scanKeys();
+      k = keysDown();
+    } while (!(k & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_L | KEY_R | KEY_UP | KEY_DOWN | KEY_LEFT)));
+    if (k & KEY_A) d->notice_flags ^= DSCM_NF_MASTER;
+    if (k & KEY_X) d->notice_flags ^= DSCM_NF_UNLOCK;
+    if (k & KEY_Y) d->notice_flags ^= DSCM_NF_PROGRESS;
+    if (k & KEY_L) {
+      sz = (sz + 1u) % 3u;
+      d->placement = (uint8_t)((d->placement & ~DSCM_PL_SIZE_MASK) | (sz << DSCM_PL_SIZE_SHIFT));
+    }
+    if (k & KEY_R) d->placement ^= DSCM_PL_SIDE_RIGHT;
+    if (k & KEY_UP) {
+      ls = (ls + 1u) % 3u;
+      d->led_flags = (uint16_t)((d->led_flags & ~DSCM_LF_STYLE_MASK) | (ls << DSCM_LF_STYLE_SHIFT));
+    }
+    if (k & KEY_DOWN) d->led_flags ^= DSCM_LF_UNLOCK;
+    if (k & KEY_LEFT) settings.placard = !settings.placard;
+    if (k & KEY_B) return;
+  }
+}
+
 static void settings_menu(void)
 {
   for (;;) {
@@ -189,17 +235,19 @@ static void settings_menu(void)
     ui_bottom(" \x1b[32;1mR\x1b[39;0m  Send unlocks during play: %s\n",
               settings.hardcore ? "on (hardcore)" : settings.live ? "on" : "off");
     ui_bottom(" \x1b[32;1mL\x1b[39;0m  Skip unofficial achievements:\n     %s\n", settings.skip_unofficial ? "on" : "off");
+    ui_bottom(" \x1b[32;1mSEL\x1b[39;0m Notifications & LEDs...\n");
     ui_bottom(" \x1b[32;1mY\x1b[39;0m  Log out%s%s\n", settings.username[0] ? " " : "", settings.username);
     ui_bottom("\n \x1b[31;1mB\x1b[39;0m  Done\n");
     do {
       swiWaitForVBlank();
       scanKeys();
       k = keysDown();
-    } while (!(k & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_R | KEY_L)));
+    } while (!(k & (KEY_A | KEY_B | KEY_X | KEY_Y | KEY_R | KEY_L | KEY_SELECT)));
     if (k & KEY_A) settings.enabled = !settings.enabled;
     if (k & KEY_X) settings.hardcore = !settings.hardcore;
     if ((k & KEY_R) && !settings.hardcore) settings.live = !settings.live;
     if (k & KEY_L) settings.skip_unofficial = !settings.skip_unofficial;
+    if (k & KEY_SELECT) notifications_menu();
     if (k & KEY_Y) { settings.token[0] = '\0'; settings.username[0] = '\0'; }
     if (k & KEY_B) { settings_save(&settings); return; }
   }
@@ -297,8 +345,10 @@ int main(int argc, char** argv)
           boot_game(0);
         continue;
       }
-      if (ui_wait("Have fun!\n\n B  Play without achievements", 90) & KEY_B)
-        boot_game(0);
+      if (settings.placard) {
+        if (ui_wait("Have fun!\n\n B  Play without achievements", 90) & KEY_B)
+          boot_game(0);
+      }
       boot_game(1);
     }
     if (r == SESSION_TOO_BIG) {

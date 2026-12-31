@@ -96,7 +96,8 @@ static int fit(const dsd_t* d, uint8_t* line, int n, int px) {
   int i = 0;
   while (i < n && w + d->widths[line[i]] + dots <= px) w += d->widths[line[i++]];
   while (i > 0 && line[i - 1] == ' ') i--;
-  for (int k = 0; k < 3 && i < DSD_LINE_MAX; k++) line[i++] = '.';
+  if (i > DSD_LINE_MAX - 3) i = DSD_LINE_MAX - 3;
+  for (int k = 0; k < 3; k++) line[i++] = '.';
   return i;
 }
 
@@ -114,7 +115,7 @@ static int append_ascii(uint8_t* out, int n, const char* s) {
 static int append_int(uint8_t* out, int n, int32_t v) {
   char buf[12];
   int i = 0;
-  uint32_t u = v < 0 ? (uint32_t)-v : (uint32_t)v;
+  uint32_t u = v < 0 ? 0u - (uint32_t)v : (uint32_t)v;
   do { buf[i++] = (char)('0' + u % 10); u /= 10; } while (u);
   if (v < 0 && n < DSD_LINE_MAX) out[n++] = '-';
   while (i && n < DSD_LINE_MAX) out[n++] = (uint8_t)buf[--i];
@@ -217,7 +218,8 @@ static void layout(dsd_t* d, const dsd_item_t* it, int compact, int w) {
   if (compact) {
     n0 = append_ascii(d->line[0], n0, ": ");
     const int room = DSD_LINE_MAX - n0;
-    n0 += dsd_text_to_glyphs(d->cfg.font, text(d, it, DSD_TEXT_TITLE), d->line[0] + n0, room);
+    if (room > 0)
+      n0 += dsd_text_to_glyphs(d->cfg.font, text(d, it, DSD_TEXT_TITLE), d->line[0] + n0, room);
     d->line_len[1] = d->line_len[2] = 0;
   } else {
     d->line_len[1] = (uint8_t)fit(d, d->line[1],
@@ -260,8 +262,9 @@ static void draw_glyph_row(uint16_t* row, int w, int x, const uint8_t* glyph_row
 int dsd_render(dsd_t* d, dsd_surface_t* s, int max_rows) {
   const dsd_item_t* it = dsd_current(d);
   const int compact = s->h < 32;
-  if (d->layout_gen != d->scene_gen || d->layout_h != s->h) {
+  if (d->layout_gen != d->scene_gen || d->layout_w != s->w || d->layout_h != s->h) {
     d->layout_gen = d->scene_gen;
+    d->layout_w = s->w;
     d->layout_h = s->h;
     d->render_row = 0;
     if (it->kind) layout(d, it, compact, s->w);
@@ -295,8 +298,9 @@ int dsd_render(dsd_t* d, dsd_surface_t* s, int max_rows) {
       /* drawn below, after the row loop */
     } else if (y >= icon_y && y < icon_y + 16) {
       uint16_t bits = icons[icon][y - icon_y];
+      const int ix = right ? s->w - 22 : 6;
       for (int j = 0; bits; j++, bits >>= 1)
-        if (bits & 1) row[right ? s->w - 22 + j : 6 + j] = palette[accent];
+        if ((bits & 1) && ix + j >= 0 && ix + j < s->w) row[ix + j] = palette[accent];
     }
 
     for (int k = 0; k < 3; k++) {

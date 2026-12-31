@@ -154,6 +154,7 @@ static int send_entry(const dsc_settings_t* settings, const dscm_journal_t* j, c
   /* same rule as rc_client: success, or a server error that isn't retryable */
   if (e->kind == DSCM_JOURNAL_AWARD) {
     rc_api_award_achievement_response_t award;
+    memset(&award, 0, sizeof(award));
     result = rc_api_process_award_achievement_server_response(&award, &response);
     done = (result == RC_OK && award.response.succeeded)
         || (award.response.error_message && !rc_client_should_retry(&response));
@@ -162,6 +163,7 @@ static int send_entry(const dsc_settings_t* settings, const dscm_journal_t* j, c
     rc_api_destroy_award_achievement_response(&award);
   } else {
     rc_api_submit_lboard_entry_response_t entry;
+    memset(&entry, 0, sizeof(entry));
     result = rc_api_process_submit_lboard_entry_server_response(&entry, &response);
     done = (result == RC_OK && entry.response.succeeded)
         || (entry.response.error_message && !rc_client_should_retry(&response));

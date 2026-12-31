@@ -55,6 +55,7 @@ static struct {
   uint32_t last_use;
   mbedtls_ssl_session saved;  /* for resumption on the next connection */
   int have_saved;
+  int resumed_attempt;        /* 1 while the current handshake tries C.saved */
   uint32_t handshake_ms;      /* last handshake, wall time (diagnostics) */
   uint32_t handshake_start;
 } C;
@@ -110,6 +111,7 @@ static void conn_close(int failed)
     C.rxq = NULL;
   }
   C.remote_closed = 0;
+  C.resumed_attempt = 0;
   C.state = failed ? C_FAILED : C_NONE;
 }
 
@@ -143,10 +145,13 @@ static err_t on_connected(void* arg, struct tcp_pcb* pcb, err_t err)
   (void)arg; (void)pcb;
   if (err != ERR_OK) {
     g_detail = (uint32_t)(-err) | 0x200;
+    conn_close(1);
     return ERR_OK;
   }
   link_stir();
   C.state = C.https ? C_HANDSHAKE : C_READY;
+  if (C.state == C_READY)
+    g_detail = 0;
   return ERR_OK;
 }
 
@@ -265,6 +270,22 @@ void https_add_ca(const char* der, uint32_t len)
   dsc_parse_der_list(&g_cas, (const unsigned char*)der, len, 0);
 }
 
+/* The launcher's TLS session with the same server (mbedtls_ssl_session_save):
+ * the first connection resumes it, as later ones resume their own, so the
+ * game's first seconds carry no key exchange (seconds of public-key
+ * arithmetic in idle time). A session the server no longer knows just gets a
+ * full handshake. */
+void https_resume_session(const char* saved, uint32_t len)
+{
+  if (C.have_saved)
+    return;
+  mbedtls_ssl_session_init(&C.saved);
+  if (mbedtls_ssl_session_load(&C.saved, (const unsigned char*)saved, len) == 0)
+    C.have_saved = 1;
+  else
+    mbedtls_ssl_session_free(&C.saved);
+}
+
 /* Advance the connection one step. Returns 1 when ready for requests. */
 static int conn_step(void)
 {
@@ -298,8 +319,10 @@ static int conn_step(void)
           return -1;
         }
         mbedtls_ssl_set_bio(&C.ssl, NULL, bio_send, bio_recv, NULL);
-        if (C.have_saved)
-          mbedtls_ssl_set_session(&C.ssl, &C.saved);
+        if (C.have_saved) {
+          if (mbedtls_ssl_set_session(&C.ssl, &C.saved) == 0)
+            C.resumed_attempt = 1;
+        }
         C.ssl_ready = 1;
         C.handshake_start = g_now;
       }
@@ -319,6 +342,8 @@ static int conn_step(void)
           C.state = C_READY;
           C.last_use = g_now;
           C.handshake_ms = g_now - C.handshake_start;
+          C.resumed_attempt = 0;
+          g_detail = 0;
           if (C.have_saved)
             mbedtls_ssl_session_free(&C.saved);
           mbedtls_ssl_session_init(&C.saved);
@@ -328,9 +353,15 @@ static int conn_step(void)
         if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE)
           return 0;
         if (r != 0) {
-          g_detail = (uint32_t)(-r);
-          if (mbedtls_ssl_get_verify_result(&C.ssl) != 0)
-            g_detail = 0x402;   /* certificate not trusted */
+          int cert_bad = mbedtls_ssl_get_verify_result(&C.ssl) != 0;
+          g_detail = cert_bad ? 0x402 : (uint32_t)(-r);   /* 0x402: certificate not trusted */
+          /* If a resumed TLS session failed for a non-certificate reason, drop
+           * it so the next attempt performs a full handshake instead of looping
+           * on a stale or rejected session ticket forever. */
+          if (!cert_bad && C.resumed_attempt && C.have_saved) {
+            mbedtls_ssl_session_free(&C.saved);
+            C.have_saved = 0;
+          }
           conn_close(1);
           return -1;
         }
@@ -367,6 +398,7 @@ static void finish(int status, const char* body, uint32_t len)
   dscm_net_slot_t* s = &dscm_g_net[R.slot];
   if (len > DSCM_NET_REPLY_MAX) len = DSCM_NET_REPLY_MAX;
   if (body && len) memcpy(s->reply, body, len);
+  if (len < DSCM_NET_REPLY_MAX) s->reply[len] = '\0';
   s->reply_length = len;
   s->http_status = status;
   s->state = DSCM_NET_REPLIED;
@@ -434,9 +466,22 @@ static void parse_head(void)
   R.status = (R.head_len > 12) ? atoi(R.head + 9) : 0;
   for (line = strstr(R.head, "\r\n"); line; line = strstr(line + 2, "\r\n")) {
     const char* h = line + 2;
-    if (!strncasecmp(h, "content-length:", 15)) R.content_length = atol(h + 15);
-    else if (!strncasecmp(h, "transfer-encoding:", 18) && strstr(h, "chunked")) R.chunked = 1;
-    else if (!strncasecmp(h, "connection:", 11) && strncasecmp(h + 11 + strspn(h + 11, " "), "close", 5) == 0) R.close_after = 1;
+    const char* eol = strstr(h, "\r\n");
+    if (!eol) break;
+    if (!strncasecmp(h, "content-length:", 15)) {
+      long cl = atol(h + 15);
+      R.content_length = (cl >= 0 && cl <= (long)BODY_MAX) ? (int32_t)cl : -2;
+    } else if (!strncasecmp(h, "transfer-encoding:", 18)) {
+      const char* p = h + 18;
+      while (p + 7 <= eol) {
+        if (!strncasecmp(p, "chunked", 7)) { R.chunked = 1; break; }
+        p++;
+      }
+    } else if (!strncasecmp(h, "connection:", 11)) {
+      const char* p = h + 11;
+      while (p < eol && (*p == ' ' || *p == '\t')) p++;
+      if ((size_t)(eol - p) >= 5 && !strncasecmp(p, "close", 5)) R.close_after = 1;
+    }
   }
 }
 
@@ -451,9 +496,10 @@ static uint32_t dechunk(char* b, uint32_t len)
     char* eol = strstr(in, "\r\n");
     if (!eol || next == in) break;
     in = eol + 2;
-    if (n == 0 || in + n > end) break;
+    if (in > end || n == 0 || n > (unsigned long)(end - in)) break;
     memmove(out, in, n);
     out += n;
+    if (2 > (unsigned long)(end - in) - n) break;
     in += n + 2;
   }
   *out = '\0';
@@ -503,6 +549,7 @@ static void request_step(void)
     }
   }
   if (R.state == R_BODY) {
+    if (!R.chunked && R.content_length == -2) { fail_request(); return; }  /* negative or oversized */
     for (;;) {
       if (!R.chunked && R.content_length >= 0 && R.body_len >= (uint32_t)R.content_length)
         break;
@@ -612,6 +659,14 @@ void net_service(uint32_t now_ms)
   if (R.state == R_NONE)
     return;
   g_state = DSCM_NET_STATE_SENDING;
+  /* Enforce the request timeout during DNS, TCP connect, and TLS handshake too,
+   * not only once C.state reaches C_READY. */
+  if (g_now - R.started > REQUEST_TIMEOUT_MS) {
+    g_detail = 0x600;
+    fail_request();
+    g_state = DSCM_NET_STATE_ERROR;
+    return;
+  }
   if (conn_step() < 0) {
     fail_request();
     g_state = DSCM_NET_STATE_ERROR;

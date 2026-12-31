@@ -230,7 +230,76 @@ typedef struct dscm_boot_t {
  * the player chose in nds-bootstrap before launch (kept for the session) */
 #define DSCM_CLOCK_CPU_133  0x01      /* ARM9 at 133 MHz (BOOST_CPU, or DSI_MODE = 2 on a DS game) */
 #define DSCM_CLOCK_VRAM     0x02      /* BOOST_VRAM */
+#define DSCM_BOOT_TLS_SESSION 0x04    /* the file ends with the launcher's TLS session with host (mbedtls_ssl_session_save,
+                                         DSCM_SESSION_PAD'ed) and then its length (u32): the module's first connection
+                                         resumes it instead of a full handshake. A secret, like token. Not in
+                                         dscm_boot_t, whose size nds-bootstrap checks */
 #define DSCM_BOOT_UTC_KNOWN 0x02      /* utc_offset_q is valid: the launcher measured it against the server's clock */
+#define DSCM_BOOT_DISPLAY   0x08      /* optional dscm_display_settings_t + DSCM_DISPLAY_MAGIC trailer before TLS session */
+
+/* Display & notification settings trailer (docs/display-settings.md).
+ * Stored as an optional 12-byte trailer (dscm_display_settings_t + u32 magic)
+ * in session.bin so sizeof(dscm_boot_t) stays 100% unchanged for nds-bootstrap. */
+#define DSCM_DISPLAY_MAGIC  0x44534453u /* "DSDS" */
+
+/* notice_flags bits */
+#define DSCM_NF_MASTER      (1u << 0)   /* NOTICES */
+#define DSCM_NF_UNLOCK      (1u << 1)   /* NOTICE_UNLOCK */
+#define DSCM_NF_MASTERY     (1u << 2)   /* NOTICE_MASTERY */
+#define DSCM_NF_PROGRESS    (1u << 3)   /* NOTICE_PROGRESS */
+#define DSCM_NF_CHALLENGE   (1u << 4)   /* NOTICE_CHALLENGE */
+#define DSCM_NF_LB_START    (1u << 5)   /* NOTICE_LB_START */
+#define DSCM_NF_LB_RESULT   (1u << 6)   /* NOTICE_LB_RESULT */
+#define DSCM_NF_LB_TRACKER  (1u << 7)   /* NOTICE_LB_TRACKER */
+#define DSCM_NF_MODE        (1u << 8)   /* NOTICE_MODE */
+#define DSCM_NF_NETWORK     (1u << 9)   /* NOTICE_NETWORK */
+#define DSCM_NF_ALL         0x03FFu
+
+/* led_flags bits */
+#define DSCM_LF_UNLOCK      (1u << 0)   /* LED_UNLOCK */
+#define DSCM_LF_PROGRESS    (1u << 1)   /* LED_PROGRESS */
+#define DSCM_LF_LEADERBOARD (1u << 2)   /* LED_LEADERBOARD */
+#define DSCM_LF_CHALLENGE   (1u << 3)   /* LED_CHALLENGE */
+#define DSCM_LF_CAMERA      (1u << 4)   /* LED_CAMERA */
+#define DSCM_LF_STYLE_SHIFT 8u
+#define DSCM_LF_STYLE_MASK  (3u << DSCM_LF_STYLE_SHIFT)
+#define DSCM_LED_STYLE_FLASH 0u
+#define DSCM_LED_STYLE_DARK  1u
+#define DSCM_LED_STYLE_OFF   2u
+#define DSCM_LF_DEFAULT     (DSCM_LF_UNLOCK | DSCM_LF_PROGRESS | DSCM_LF_LEADERBOARD | DSCM_LF_CHALLENGE)
+
+/* placement byte: screen (bits 0-1) | edge (bit 2) | side (bit 3) | size (bits 4-5) */
+#define DSCM_PL_SCREEN_MASK 0x03u
+#define DSCM_PL_SCREEN_AUTO 0u
+#define DSCM_PL_SCREEN_TOP  1u
+#define DSCM_PL_SCREEN_BOT  2u
+#define DSCM_PL_EDGE_TOP    (1u << 2)
+#define DSCM_PL_SIDE_RIGHT  (1u << 3)
+#define DSCM_PL_SIZE_SHIFT  4u
+#define DSCM_PL_SIZE_MASK   (3u << DSCM_PL_SIZE_SHIFT)
+#define DSCM_PL_SIZE_AUTO   0u
+#define DSCM_PL_SIZE_FULL   1u
+#define DSCM_PL_SIZE_COMPACT 2u
+
+/* misc byte */
+#define DSCM_DM_BADGES      (1u << 0)   /* NOTICE_BADGES */
+#define DSCM_DM_PLACARD     (1u << 1)   /* PLACARD was shown (or enabled) */
+#define DSCM_DM_DEFAULT     (DSCM_DM_BADGES | DSCM_DM_PLACARD)
+
+typedef struct dscm_display_settings_t {
+  uint32_t notice_flags;   /* DSCM_NF_* */
+  uint16_t led_flags;      /* DSCM_LF_* + LED_STYLE in bits 8-9 */
+  uint8_t  placement;      /* DSCM_PL_* */
+  uint8_t  misc;           /* DSCM_DM_* */
+} dscm_display_settings_t; /* 8 bytes */
+
+static inline void dscm_display_defaults(dscm_display_settings_t* d)
+{
+  d->notice_flags = DSCM_NF_ALL;
+  d->led_flags = DSCM_LF_DEFAULT;
+  d->placement = 0;
+  d->misc = DSCM_DM_DEFAULT;
+}
 
 /* The DS clock keeps local time with no time zone; read as UTC it is off by
  * the zone's offset. The launcher measures that offset against the server's

@@ -3,6 +3,8 @@
 #ifndef DSC_CONFIG_H
 #define DSC_CONFIG_H
 
+#include "dscheevos_module.h"
+
 #define DSC_DIR "sd:/_nds/dscheevos/"
 
 typedef struct dsc_settings_t {
@@ -11,6 +13,10 @@ typedef struct dsc_settings_t {
   int live;             /* send unlocks during play over the session's Wi-Fi connection */
   int spectator;        /* SPECTATOR = 1 (ini only): play and show, send nothing */
   int skip_unofficial;  /* SKIP_UNOFFICIAL = 1: ask the server for the promoted achievements only (f=3) */
+  int placard;          /* PLACARD = 1: show the pre-boot card with title, mode and totals */
+  int badges;           /* BADGES = 1: download and cache badge images before boot */
+  int badges_large;     /* BADGES_LARGE = 0: also 64x64 badges */
+  dscm_display_settings_t display;
   char username[32];
   char token[64];       /* from the server at login; the password is never stored */
   char host[64];

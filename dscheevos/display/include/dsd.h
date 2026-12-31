@@ -87,6 +87,8 @@ typedef struct dsd_config_t {
   uint8_t side;                       /* DSD_SIDE_*: which side the badge and text sit on */
   void* badge_ctx;
   uint8_t hardcore;                   /* accent colour */
+  uint8_t force_mode_notice;          /* RA rule: keep session-start mode notice in Hardcore if placard is off */
+  uint32_t notice_flags;              /* DSCM_NF_* bitmask; 0 means all enabled (backwards compatible) */
 } dsd_config_t;
 
 typedef struct dsd_stats_t {
@@ -114,6 +116,7 @@ typedef struct dsd_t {
   dsd_stats_t stats;
   /* render state: laid out once per item, then rasterised a band at a time */
   uint32_t layout_gen;
+  uint16_t layout_w;
   uint16_t layout_h;
   uint16_t render_row;
   const struct dsd_badge_t* badge;    /* drawn instead of the icon, 0 = icon */

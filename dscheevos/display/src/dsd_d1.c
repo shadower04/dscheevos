@@ -27,9 +27,13 @@ void dsd_d1_wait_entry(dsd_d1_t* s) {
   if (vc >= 192 || vc + 2 > first) { s->stats.skip_late++; return; }
   if (hw->blocked()) { s->stats.skip_blocked++; return; }
 
+  /* Only hijack DISPCNT when the game is using normal BG+OBJ display (mode 1).
+   * Mode 0 (screen off/fade), mode 2 (VRAM display) and mode 3 must be left alone. */
+  const uint32_t cur = hw->dispcnt_read();
+  if (((cur >> 16) & 3u) != 1u) { s->stats.skip_blocked++; return; }
   /* The game is idle: its DISPCNT can't change until an IRQ, and every
    * game IRQ aborts first. So the captured value stays correct. */
-  const uint32_t base = (hw->dispcnt_read() & ~0x30000u) | 0x10000u;
+  const uint32_t base = (cur & ~0x30000u) | 0x10000u;
   const uint32_t n = DSD_D1_LAST + 1 - vc;            /* H-Blanks of lines vc..190 */
   for (uint32_t i = 0; i < n; i++) {
     const uint32_t line = vc + i + 1;                 /* the line this write affects */
